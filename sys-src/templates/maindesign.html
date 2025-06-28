@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="de">
+    <head>
+        <meta charset="UTF-8" />
+        <title>Tic Tac Shoot</title>
+        <style>
+            body {
+                display: flex;
+                flex-direction:column;
+                align-items:center;
+                margin:0;
+                padding:0;
+            }
+
+            #playerSymbol {
+                position:fixed;
+                top: 15px;
+                right: 25px;
+                font-size: 20px;
+                font-weight:bold;
+            }
+            #turnStatus {
+                margin-top: 20px;
+                font-size:18px;
+                font-weight:bold;
+            }
+            .turn-green{
+                color:green;
+            }
+            .turn-red{
+                color: red;
+            }
+
+            #boardContainer {
+                display: flex;
+                justify-content:center;
+                align-items: center;
+                margin-top: 40px;
+            }
+            #board {
+                display: grid;
+                grid-template-columns: repeat(3,80px);
+                grid-gap:6px;
+                width: max-content;
+
+            }
+
+
+            .cell {
+                width: 80px;
+                height: 80px;
+                display:flex;
+                font-size: 48px;
+                justify-content:center;
+                align-items:center;
+                border: 2px solid black;
+                cursor: pointer;
+                background-color: #f2f2f2;
+                border-radius: 12px;
+                transition: background-color 0.2s ease;
+            }
+            .cell:hover {
+                background-color:#e0e0e0;
+            }
+            #revolverCircle {
+                display:none;
+                position: absolute;
+                width:600px;
+                height:600px;
+                top: 120px;
+                left:50%;
+                transform:translateX(-50%);
+                border-radius: 50%;
+                z-index:0;
+                border: 8px solid green;
+                pointer-events:none;
+            }
+        </style>
+        <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+    </head>
+    <body>
+        <h1>Tic Tac Shoot</h1>
+        <div id="playerSymbol"></div>
+        <div id="joinSection">
+        <input id="roomInput" placeholder="Raumname" />
+        <select id="modeSelect">
+            <option value="1">Klassisch</option>
+            <option value="2">Superfeld</option>
+            <option value="3">4-Steine</option>
+            <option value="4">Tic-Tac-Shoot</option>
+        </select>
+        <button onclick="joinGame()">Start</button>
+        </div>
+        <div id="revolverCircle"></div>
+        <div id="boardContainer">
+            <div id="board"></div>
+        </div>
+        <div id="status"></div>
+        <div id="points" style ="display:none; margin-top: 30px;">
+            Punkte - X: <span id = "pointsX">0</span> | O: <span id = "pointsO">0</span>
+        </div>
+        <div id = "revolver" style ="display:none; margin-top: 20px;">
+            Kammer leer: <span id="chambers">0</span><br />
+            Kammer voll: <span id="bullets">0</span>
+        </div>
+        <divv id="turnStatus"></div>
+        <script>
+            const socket = io();
+            let player = null;
+            let room = null;
+            let  turn = null;
+
+            function joinGame() {
+                room = document.getElementById('roomInput').value.trim();
+                const mode = document.getElementById('modeSelect').value;
+                if(!room)  return alert("Raumname eingeben");
+                socket.emit('join',{room,mode });
+                document.getElementById('joinSection').style.display = 'none';
+
+            }
+            socket.on('status',data => {
+                player = data.player;
+                document.getElementById('status').innerText = data.msg;
+
+            });
+
+            socket.on('start',data => {
+                turn = data.turn;
+                updateTurnStatus();
+                setupBoard(data.board);
+                updateRevolver(data.revolver);
+                updatePoints(data.points);
+                if (data.mode === "4") {
+                    document.getElementById('points').style.display = 'block';
+                    document.getElementById('revolver').style.display = 'block';
+                } else {
+                    document.getElementById('points').style.display = 'none';
+                    document.getElementById('revolver').style.display = 'none';
+                }
+                document.getElementById('status').innerText += ` | Modus: ${data.mode}`;
+            });
+            socket.on('update',data => {
+                turn = data.turn;
+                updateTurnStatus();
+                updateBoard(data.board);
+                updateRevolver(data.revolver);
+                updatePoints(data.points);
+            });
+            socket.on('winner',data => {
+                alert("Gewinner: " + data.winner);
+                location.reload();
+            });
+            socket.on('game_over',data => {
+                alert(`Spieler ${data.winner} gewinnt - ${data.reason}`);
+                location.reload();
+            });
+
+            socket.on('superfeld_trigger',data => {
+                const indices = data.indices;
+                indices.forEach(i => {
+                    const cell = document.getElementById('cell-' + i);
+                    if (cell) {
+                        cell.style.backgroundColor = 'red';
+                    }
+                });
+
+                setTimeout(() => {
+                    indices.forEach(i => {
+                        const cell = document.getElementById('cell-' + i);
+                        if (cell) {
+                            cell.innerText = '';
+                            cell.style.backgroundColor = '#ffffff';
+
+                        }
+                    });
+                },2000);
+            });
+
+            socket.on('rotation_removed',data => {
+                const cell = document.getElementById('cell-'+data.index);
+                if (cell) {
+                    cell.style.backgroundColor = 'blue';
+                    setTimeout(() => {
+                        cell.innerText = '';
+                        cell.style.backgroundColor = '#ffffff';
+                    },2000);
+                }
+            });
+
+            socket.on('highlight_winner',data => {
+                data.combo.forEach(i => {
+                    const cell = document.getElementById('cell-' + i);
+                    if (cell) cell.style.backgroundColor = 'lightgreen';
+                });
+            });
+            //Revolver-Effekt
+            function showRevolverEffect(hit){
+                const circle = document.getElementById('revolverCircle');
+                circle.style.display = 'block';
+                let blinkCount = 0;
+                const interval = setInterval(() => {
+                    circle.style.borderColor = (blinkCount % 2 === 0) ? 'red' : 'green';
+                    blinkCount++;
+                    if(blinkCount === 6) {
+                        clearInterval(interval);
+                        circle.style.borderColor = hit ? 'red' : 'green';
+                        setTimeout(() => circle.style.display = 'none',1000);
+                    }
+                },300);
+            }
+            socket.on('revolver_effect',data => {
+                showRevolverEffect(data.hit);
+            });
+
+            function setupBoard(board) {
+                const boardDiv = document.getElementById('board');
+                boardDiv.innerHTML = '';
+                const size = board.length === 36 ? 6 : 3;
+                boardDiv.style.gridTemplateColumns = `repeat(${size},80px)`;
+                for (let i = 0; i< board.length; i++){
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.id = 'cell-' + i;
+                    cell.innerText = board[i];
+                    cell.onclick = () => makeMove(i);
+                    boardDiv.appendChild(cell);
+                }
+            }
+
+            function updateBoard(board) {
+                board.forEach((val, i) => {
+                    document.getElementById('cell-' + i).innerText = val;
+                });
+            }
+            function updateRevolver(revolver) {
+                if (revolver) {
+                    document.getElementById('chambers').innerText = revolver.chambers;
+                    document.getElementById('bullets').innerText = revolver.bullets;
+                }
+            }
+
+            function updatePoints(points) {
+                if(points) {
+                    document.getElementById('pointsX').innerText = points.X;
+                    document.getElementById('pointsO').innerText = points.O;
+                }
+            }
+            function updateTurnStatus() {
+                const turnStatus = document.getElementById('turnStatus');
+                if(!turnStatus) return;
+                if(turn === player) {
+                    turnStatus.innerText = 'Dein Zug';
+                    turnStatus.className = 'turn-green';
+                } else {
+                    turnStatus.innerText = 'Warte auf deinen Gegner';
+                    turnStatus.className = 'turn-red';
+                }
+            }
+            function makeMove(i) {
+                if(turn !==player) return alert("Nicht ihr Zug");
+                const cell = document.getElementById('cell-' + i);
+                if (cell.innerText !== '')return alert("Schon besetzt");
+                socket.emit('move',{room,index:i,player});
+            }
+        </script>
+    </body>
+</html>
